@@ -1,0 +1,10 @@
+[package]
+name = "ferro-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ferro-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

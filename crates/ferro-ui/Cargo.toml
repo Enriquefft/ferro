@@ -1,0 +1,25 @@
+[package]
+name = "ferro-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ferro"
+path = "src/main.rs"
+
+[dependencies]
+ferro-core.workspace = true
+ferro-store.workspace = true
+ferro-sync.workspace = true
+ferro-imap.workspace = true
+ferro-jmap.workspace = true
+ferro-pipe.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+slint = "1"
+
+[build-dependencies]
+slint-build = "1"

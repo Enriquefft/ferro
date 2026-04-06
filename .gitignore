@@ -1,0 +1,25 @@
+# Build
+/target/
+zig/parser/zig-out/
+zig/parser/zig-cache/
+zig/parser/.zig-cache/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Data
+*.db
+*.db-wal
+*.db-shm
+ferro_index/

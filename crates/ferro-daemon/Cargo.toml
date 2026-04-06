@@ -1,0 +1,20 @@
+[package]
+name = "ferro-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ferro-core.workspace = true
+ferro-store.workspace = true
+ferro-sync.workspace = true
+ferro-mcp.workspace = true
+ferro-agent.workspace = true
+ferro-auto.workspace = true
+ferro-smtp.workspace = true
+ferro-authn.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true

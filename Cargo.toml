@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ferro-core",
+    "crates/ferro-parser",
+    "crates/ferro-store",
+    "crates/ferro-sync",
+    "crates/ferro-jmap",
+    "crates/ferro-imap",
+    "crates/ferro-smtp",
+    "crates/ferro-authn",
+    "crates/ferro-extract",
+    "crates/ferro-crypto",
+    "crates/ferro-mcp",
+    "crates/ferro-agent",
+    "crates/ferro-pipe",
+    "crates/ferro-auto",
+    "crates/ferro-daemon",
+    "crates/ferro-ui",
+    "crates/ferro-sdk",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/Enriquefft/ferro"
+
+[workspace.dependencies]
+ferro-core = { path = "crates/ferro-core" }
+ferro-parser = { path = "crates/ferro-parser" }
+ferro-store = { path = "crates/ferro-store" }
+ferro-sync = { path = "crates/ferro-sync" }
+ferro-jmap = { path = "crates/ferro-jmap" }
+ferro-imap = { path = "crates/ferro-imap" }
+ferro-smtp = { path = "crates/ferro-smtp" }
+ferro-authn = { path = "crates/ferro-authn" }
+ferro-extract = { path = "crates/ferro-extract" }
+ferro-crypto = { path = "crates/ferro-crypto" }
+ferro-mcp = { path = "crates/ferro-mcp" }
+ferro-agent = { path = "crates/ferro-agent" }
+ferro-pipe = { path = "crates/ferro-pipe" }
+ferro-auto = { path = "crates/ferro-auto" }
+ferro-daemon = { path = "crates/ferro-daemon" }
+ferro-sdk = { path = "crates/ferro-sdk" }
+
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+async-trait = "0.1"
+bytes = "1"
