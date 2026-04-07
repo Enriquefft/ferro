@@ -1,5 +1,5 @@
 {
-  description = "Ferro — an email operating system";
+  description = "Ferro — a self-hosted email client. Web UI for humans, CLI and MCP for agents.";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -28,7 +28,7 @@
             pkgs.cargo-watch
             pkgs.cargo-nextest
 
-            # Zig (IMAP wire framing, Phase 4)
+            # Zig (IMAP wire framing optimization, Phase 5)
             pkgs.zig
 
             # Build tools
@@ -41,7 +41,23 @@
             # SQLite (ferro-store, WAL mode, per-silo databases)
             pkgs.sqlite
 
-            # Slint UI (GPU-rendered native chrome)
+            # JS toolchain for the Svelte frontend (Phase 2 onward)
+            pkgs.bun
+            pkgs.nodejs_22  # fallback for any tauri tooling that still needs node
+
+            # GTK / WebKitGTK — Tauri's platform webview on Linux (Phase 4 onward)
+            pkgs.gtk3
+            pkgs.webkitgtk_4_1
+            pkgs.libsoup_3
+            pkgs.glib-networking
+            pkgs.gobject-introspection
+
+            # Tauri 2.x extras on Linux: tray icon + AppImage tooling (Phase 4 onward)
+            pkgs.libayatana-appindicator
+            pkgs.librsvg
+            pkgs.patchelf
+
+            # Windowing for the Tauri shell
             pkgs.fontconfig
             pkgs.libxkbcommon
             pkgs.wayland
@@ -50,26 +66,14 @@
             pkgs.libxcursor
             pkgs.libxrandr
             pkgs.libxi
-            pkgs.vulkan-loader
-            pkgs.vulkan-headers
 
-            # wry / WebKitGTK (embedded webview for HTML email rendering)
-            pkgs.gtk3
-            pkgs.webkitgtk_4_1
-            pkgs.libsoup_3
-            pkgs.glib-networking
-            pkgs.gobject-introspection
-
-            # Cap'n Proto (daemon ↔ UI IPC)
-            pkgs.capnproto
-
-            # Credentials (OS keyring integration)
+            # Credentials (OS keyring integration — DKIM keys, SMTP creds)
             pkgs.libsecret
 
-            # DKIM/SPF (DNS lookups for email authentication)
+            # DKIM/SPF (DNS lookups for email authentication, Phase 5)
             pkgs.c-ares
 
-            # Python (ferro-sdk Python bindings via pyo3)
+            # Python (ferro-sdk Python bindings via pyo3, Phase 6)
             pkgs.python313
             pkgs.python313Packages.pip
             pkgs.maturin
@@ -80,12 +84,12 @@
           ];
 
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
-            pkgs.vulkan-loader
             pkgs.libxkbcommon
             pkgs.wayland
             pkgs.gtk3
             pkgs.webkitgtk_4_1
             pkgs.libsecret
+            pkgs.libayatana-appindicator
           ];
 
           RUST_LOG = "ferro=debug";
@@ -99,7 +103,7 @@
             pkgs.gtk3.dev
             pkgs.webkitgtk_4_1.dev
             pkgs.libsoup_3.dev
-            pkgs.capnproto
+            pkgs.libayatana-appindicator.dev
           ];
         };
       });

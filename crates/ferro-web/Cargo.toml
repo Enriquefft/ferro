@@ -1,0 +1,11 @@
+[package]
+name = "ferro-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bundles the SvelteKit static export into the daemon binary via include_dir!"
+
+[dependencies]
+# Stub. Implementation lands in Phase 2 (web client).
+# Will use `include_dir` to embed the frontend build output, and re-export
+# it as a static asset registry that ferro-daemon mounts at `/`.

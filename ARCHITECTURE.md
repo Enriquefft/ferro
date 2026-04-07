@@ -1,44 +1,48 @@
 # Ferro — Architecture Specification v2.0
 
-> The inbox is a database. The daemon is the server. The protocol is the moat.
+> The inbox is a database. The daemon is the server. The command surface is the moat.
 
 See [PHILOSOPHY.md](PHILOSOPHY.md) for the axioms and tenets that drive every decision here.
 
 ## 1. System Overview
 
-Ferro treats email not as a transient network view, but as a **local, queryable, scriptable, agent-accessible database**. It solves the "GUI Wall" via a split rendering architecture, the "Sync Wall" via an actor-based state machine with JMAP-native semantics, and the "Agent Wall" by exposing the entire engine as an MCP server.
+Ferro treats email not as a transient network view, but as a **local, queryable, scriptable, agent-accessible database**. It solves the "GUI Wall" via a Svelte frontend served from the daemon (and packaged as a Tauri native app for desktop), the "Sync Wall" via an actor-based state machine with JMAP-native semantics, and the "Agent Wall" by exposing the engine as a typed, permissioned command surface reachable via CLI, MCP, library API, and HTTP/WS — agents and humans drive the same operations.
 
 **Core Properties:**
 - **Data Portability:** Raw .eml files on disk (Maildir++). If the DB corrupts, emails survive. Accessible by mutt, grep, any Unix tool.
-- **Zero Bloat:** <30MB binary, <50MB RAM idle. No Chromium/Electron.
+- **Zero Bloat:** <30MB daemon binary, <50MB RAM idle. No Chromium/Electron baseline; Tauri shell adds ~10-20MB and uses the platform webview.
 - **Strict Bucketing:** Multi-account silo isolation enforced by physically separate database files per silo.
-- **Scriptable:** Every email is a stdin/stdout pipe target.
-- **Agent-Native:** MCP server gives any AI agent typed, permissioned, silo-scoped access to the full mailbox.
-- **Local-First:** No data leaves the machine unless explicitly syncing or through user-granted agent API calls.
-- **JMAP-First:** JMAP is both the mental model and the first implementation target. IMAP comes second as a compatibility layer.
+- **Scriptable:** Every email is a stdin/stdout pipe target. CLI is the first agent surface.
+- **Agent-Native:** A typed, permissioned, silo-scoped command surface, exposed via CLI, MCP, and library API. Agents and humans drive the same operations.
+- **Engine-Where-Agents-Are:** Local agents (Claude Code, MCP clients, shell scripts) need low-latency, structured access to the email data, which means the engine and storage live somewhere those agents can reach over a local transport (stdio, Unix socket, loopback HTTP). User-controlled infrastructure follows from this constraint, not the other way around. No cloud dependency.
+- **JMAP-Shaped, IMAP-First:** JMAP is the mental model and the trait shape. IMAP is the first implementation because that's what the providers we use speak. JMAP adapter ships when a provider needs it.
+- **One Frontend Codebase, Two Distribution Forms:** Svelte web client served by the daemon at `localhost:7878`; same code packaged inside a Tauri shell as a native app on Linux/macOS/Windows.
 
 ## 2. System Architecture
 
 Ferro is three things:
-1. **Engine** — An embeddable Rust library. SQLite for email. Works headless with no daemon — agent frameworks, single-shot scripts, and embedded use cases can `use ferro_engine` directly. The engine is the product; everything else is built on it.
-2. **Daemon** — An optional orchestrator that adds multi-client coordination, the event bus, the MCP server, and background sync. Required for concurrent access (GUI + agents), not required for single-process embedded use.
-3. **Client** — A native Slint + wry GUI. One frontend among many.
+1. **Engine** — An embeddable Rust library. Works headless with no daemon — agent frameworks, single-shot scripts, and embedded use cases can `use ferro_engine` directly. The engine is the product; everything else is built on it.
+2. **Daemon** — A long-running orchestrator that exposes the engine over multiple transports: HTTP/WS for the web frontend, MCP (stdio + SSE) for typed agents, and a CLI binary for shell-based agents and humans. Hosts the event bus, approval queue, agent runtime, and background sync.
+3. **Frontends** — Equal citizens of the daemon's HTTP/WS and MCP surfaces. The Svelte web client (in browser or Tauri shell), the CLI, and any MCP-speaking agent are all consumers of the same command surface.
 
 ```
-┌─────────────────────────────────────────────────────┐
-│  FRONTENDS (all equal citizens)                     │
-│  Slint+wry GUI │ CLI/pipes │ MCP agents │ TUI       │
-├─────────────────────────────────────────────────────┤
-│  ferro-daemon (long-running service)                │
-│  MCP server + event bus + approval queue            │
-├─────────────────────────────────────────────────────┤
-│  ferro-engine (embeddable library)                  │
-│  sync actors │ store │ search │ parser │ crypto     │
-├─────────────────────────────────────────────────────┤
-│  DISK (per-silo databases)                          │
-│  Maildir++ (.eml blobs) │ SQLite/silo │ Tantivy    │
-└─────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────┐
+│  FRONTENDS (all equal citizens of the command surface)         │
+│  Browser → Svelte    │  CLI (ferro)        │  MCP agents       │
+│  Tauri  → Svelte     │  Library API        │  Automation rules │
+├────────────────────────────────────────────────────────────────┤
+│  ferro-daemon (long-running service)                           │
+│  HTTP/WS │ MCP stdio+SSE │ event bus │ approval queue          │
+├────────────────────────────────────────────────────────────────┤
+│  ferro-engine (embeddable library)                             │
+│  sync actors │ store │ search │ parser │ crypto                │
+├────────────────────────────────────────────────────────────────┤
+│  DISK (per-silo databases)                                     │
+│  Maildir++ (.eml blobs) │ SQLite/silo │ Tantivy                │
+└────────────────────────────────────────────────────────────────┘
 ```
+
+The browser and the Tauri shell run the **same Svelte frontend code**. Tauri is a packaging layer that bundles the daemon as a sidecar process and renders the same Svelte build inside a platform webview with native chrome.
 
 ## 3. Technology Stack
 
@@ -50,8 +54,9 @@ Ferro is three things:
 | **Blob Storage** | **Maildir++** (flat files) | Crash resilience. Data portability. greppable. No lock-in. |
 | **Relational Metadata** | **SQLite** (WAL mode) | Battle-tested, zero-config, queryable by external scripts. Foreign keys enforce silo isolation. |
 | **Full-Text Search** | **Tantivy** (Rust) | Sub-10ms full-text search across 100k+ emails. Beats SQLite FTS5. |
-| **Native UI Chrome** | **Slint** (Rust) | GPU-accelerated (Vulkan/Metal). Instant load, native feel, tiny binary. |
-| **HTML Renderer** | **wry** (embedded webview) | Embedded inside Slint window. WebKitGTK/WebView2 provide process isolation for free. No Tauri framework overhead. |
+| **Web Frontend** | **Svelte** (SvelteKit, static export) + **shadcn-svelte** + **Tailwind**, built with **Bun** | Best UX-per-effort ratio in 2026. Smallest bundles. Mature component library. Compiles to static HTML/CSS/JS, bundled into the daemon binary via `include_dir!`. Cross-platform from one codebase. |
+| **Native Shell** | **Tauri 2.x** | Wraps the same Svelte build in a platform webview (WebKitGTK/WKWebView/WebView2). Daemon launched as a sidecar process. Native window, menu bar, system tray, notifications. Built-in installer (`tauri-bundler`) and updater. Cross-platform Linux/macOS/Windows from one codebase. |
+| **HTML Email Rendering** | `<iframe sandbox="">` inside the Svelte app | The iframe runs no JS, has strict CSP, blocks navigation, and content is sanitized before injection. In Tauri-bundled mode the platform webview's process isolation is the outer layer; in browser-served mode the user's browser provides it. |
 | **Agent Protocol** | **MCP** (Model Context Protocol) | Standard protocol for AI agent ↔ tool interaction. Typed tools, sessions. |
 | **Outbound Delivery** | **SMTP** (Tokio + rustls) | Native sending with DKIM signing, queue persistence, retry/backoff, bounce handling. |
 | **Email Authentication** | **DKIM/SPF/DMARC** | Inbound sender verification. Agents must know if "boss@company.com" is real. |
@@ -329,63 +334,98 @@ trait InferenceProvider: Send + Sync {
 ```
 Not embedded in the binary. Sidecar model: local llama.cpp process, Ollama, Claude API, vLLM — whatever the user configures. Built-in agents use this trait; external agents bring their own inference.
 
-### Tier 4: The Presentation Layer (`ferro-ui`)
+### Tier 4: The Presentation Layer (`ferro-web`, `ferro-tauri`)
 
-Single window. Single process. Full security.
+One Svelte codebase. Two distribution forms. Both connect to the same daemon over the same HTTP/WS API.
 
-**The Slint Window (The Shell):**
-- Draws window frame, sidebar (account tree), message list (virtualized 10k+ row scrolling), composer, agent approval queue.
-- GPU-rendered via Vulkan/Metal.
+**`ferro-web` (Svelte frontend):**
+- SvelteKit project, static export. shadcn-svelte components, Tailwind for styling. Bun as the JS toolchain.
+- Compiles to static HTML/CSS/JS in `dist/`. The daemon includes the assets via `include_dir!` and serves them at `/`.
+- Three-pane layout: sidebar (account tree, folder list with unread counts), virtualized message list (10k+ rows), reading pane.
+- Message list fed by SQLite queries via the daemon's HTTP API. Search bar queries Tantivy via the same API.
+- Schema sharing: Rust types in `ferro-core` exported to TypeScript via `ts-rs` or `specta`. One source of truth, validated at compile time on both sides.
+- Real-time updates via WebSocket subscription to the daemon's event bus.
+- Keyboard-driven (`j`/`k`, `/`, `a`, `r`) for power users; fully clickable for everyone else.
 
-**Daemon ↔ UI IPC:**
-- Transport: Unix socket (Linux), named pipe (Windows).
-- Protocol: Cap'n Proto RPC — zero-copy deserialization, schema evolution, bidirectional streaming (for the event bus), mature Rust implementation (`capnp-rpc`). Not gRPC (overkill for local IPC, pulls HTTP/2). Not JSON-RPC (too slow for 100k message lists).
-- The GUI is just another client of the daemon, same as agents and CLI. No special privileges beyond implicit trust (verified via `SO_PEERCRED`).
+**`ferro-tauri` (native shell):**
+- Tauri 2.x project that wraps the same `ferro-web` build output.
+- Native window, native menu bar, system tray with quick actions (open, sync, quit), native notifications via Tauri Notification plugin.
+- Single-instance enforced via `tauri-plugin-single-instance`. Re-launching focuses the existing window instead of spawning a duplicate.
+- Cross-platform: `tauri-bundler` produces `.dmg` (macOS), `.msi`/`.exe` (Windows), and Linux packages (`.deb`, `.rpm`, AppImage) from one codebase.
+- Built-in auto-updater via Tauri Updater plugin (free signing keys for v1; paid code-signing certs deferred to the horizon).
 
-**Embedded wry Webview (The Reading Pane):**
-- `wry` (Tauri's underlying webview crate) embedded directly inside the Slint window via `RawWindowHandle` / `build_as_child()`. On Linux/Wayland, embedded via GTK container using `WebViewBuilderExtUnix::build_gtk()`.
-- No separate window. No overlay. No Z-order bugs. One focus domain, one accessibility tree. Works on Wayland, X11, and Windows.
-- When user clicks an email, daemon reads the .eml from Maildir, extracts HTML, passes to the embedded webview.
+**Daemon sidecar lifecycle (Tauri mode):**
+- On app start: Tauri checks whether a daemon is already responding on the configured port (default `127.0.0.1:7878`). Three cases:
+  1. **No daemon running:** Tauri spawns its own `ferro-daemon` child process via `tauri-plugin-shell` on the configured port.
+  2. **Daemon running and auth token matches:** Tauri connects to the existing daemon. This is the "user has a headless systemd daemon AND launches the GUI" case — they share state cleanly.
+  3. **Daemon running but auth token mismatches** (different user, different installation): Tauri spawns its own daemon on an ephemeral port and connects there. The two daemons coexist, each owning their own data directory.
+- On app quit: Tauri sends `SIGTERM` to its spawned daemon (if it spawned one), waits up to 5 seconds for graceful shutdown, then sends `SIGKILL`. If Tauri connected to a pre-existing daemon, it does *not* shut that daemon down on quit.
+- On daemon crash: the Svelte frontend detects WebSocket disconnect, displays a "Daemon disconnected, reconnecting..." status, and attempts reconnect with exponential backoff. The Tauri shell additionally attempts to respawn its sidecar daemon (with a maximum of 3 restart attempts in a 60-second window before surfacing a fatal error to the user).
+- On port conflict at spawn time: if the configured port is in use by something other than a Ferro daemon, Tauri retries with the next available port and updates its connection target.
 
-**Process Isolation (built into the platform — free):**
-- WebKitGTK (Linux): Web content renders in a separate sandboxed "WebContent process." Network I/O in a separate "NetworkProcess." The app (UIProcess) never executes untrusted code.
-- WebView2 (Windows): Chromium's full multi-process model. Separate renderer process per webview.
-- A crash or exploit in the web content process does NOT bring down the UI.
+**Two distribution forms from one codebase:**
+1. **Tauri-bundled native app** — installer per platform. Native window, dock icon, system tray. Best for non-technical users and the daily-driver experience.
+2. **Headless daemon binary** — same daemon, serves the same Svelte assets at `localhost:7878`. Best for headless servers (NUC, VPS, Docker), remote access via Tailscale/Wireguard, and PWA mobile clients.
+
+Both forms share the Rust daemon code and the Svelte frontend code. Tauri is a thin packaging layer.
+
+**Daemon ↔ frontend protocol:**
+- Transport: HTTP for commands, WebSocket for events. Same surface MCP-over-SSE consumes for remote agents.
+- Protocol: JSON, with schemas defined by Rust types and shared with TypeScript via `ts-rs`/`specta`. One source of truth, no drift.
+- Auth: **httpOnly session cookie**, set by the daemon on `POST /auth` after the request body matches the bearer token stored at `~/.local/share/ferro/token` (file mode `0600`, platform-equivalent paths on macOS/Windows). Cookie attributes: `HttpOnly`, `SameSite=Strict`, `Path=/`, `Max-Age=2592000`, `Secure` when `X-Forwarded-Proto: https`. The frontend JavaScript never reads or writes the cookie — it's invisible to the page by design. CSRF mitigated by `SameSite=Strict` plus an `Origin` header check on every state-changing request. Single-user — there is one user, the token-becoming-cookie *is* the credential. No login screen.
+- First-run flow: daemon detects no token file → generates one → writes it → opens default browser to `http://127.0.0.1:7878/setup?token=...` (token in URL fragment, never logged by servers, consumed once). The setup endpoint validates the fragment, sets the cookie, and redirects to `/`.
+- Bind: configurable. Default `127.0.0.1:7878`. Remote access requires explicit user opt-in (changes to `0.0.0.0`, recommended reverse proxy with TLS).
+- The daemon doesn't know whether a request comes from the Tauri-shell webview, a regular browser, a CLI invocation, or a future PWA mobile client. The HTTP/WS API is the boundary. The CLI authenticates by reading the token file directly and `POST`ing it to `/auth` to obtain a session cookie that it stores in `~/.config/ferro/session.cookie` (also `0600`).
+
+**HTML email rendering (sandboxed iframe):**
+- Email rendered inside `<iframe sandbox="">` within the Svelte app.
+- The iframe has an empty sandbox attribute (maximum restriction), strict CSP, JavaScript disabled, navigation blocked, and content sanitized in Rust before injection.
+- Tracking pixels blocked by default (remote images require explicit user opt-in per message).
+- Layered against the Svelte parent webview, which itself runs Ferro-controlled JS only — never untrusted email content directly.
 
 ```
 ┌─────────────────────────────────────────────────┐
-│  Slint Window (single OS window)                │
+│  Tauri Shell (or browser tab)                   │
 │  ┌─────────┬──────────────┬───────────────┐     │
-│  │ Sidebar │ Message List  │ Reading Pane  │     │
-│  │ (Slint) │ (Slint)      │ (embedded wry)│     │
+│  │ Sidebar │ Message List │ Reading Pane  │     │
+│  │ (Svelte)│ (Svelte)     │ (Svelte +     │     │
+│  │         │              │  iframe email)│     │
 │  └─────────┴──────────────┴───────────────┘     │
 └─────────────────────────────────────────────────┘
-         UIProcess (ferro-ui)
+         Platform webview (Tauri) or user browser
               │
-              ├── WebContent Process (sandboxed, separate PID)
-              │   └── Renders HTML, JS disabled
+              ├── Parent context: Svelte app, Ferro-controlled JS
               │
-              └── NetworkProcess (separate PID)
-                  └── Blocked by CSP default-src 'none'
+              └── iframe: untrusted email content
+                  ├── sandbox=""
+                  ├── CSP: default-src 'none'
+                  ├── JS disabled
+                  └── Sanitized HTML
 ```
 
-**Defense-in-depth sandbox stack (7 layers):**
-1. **Process isolation** — WebContent in separate sandboxed PID (WebKit/Chromium built-in)
-2. **WebKit sandbox** — `webkit_web_context_set_sandbox_enabled(true)`
-3. **JavaScript disabled** — `enable-javascript: false` + `enable-javascript-markup: false`
-4. **iframe sandbox** — `sandbox=""` (maximum restriction, empty = all blocked)
-5. **CSP** — `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'` delivered via custom URI scheme handler
-6. **Navigation blocked** — wry `navigation_handler` rejects all navigation attempts
-7. **HTML sanitization** — strip `<meta http-equiv>`, `<script>`, `<link>`, remote URLs before injection into webview
+**Defense-in-depth sandbox stack (5 layers always Ferro-enforced, plus 2 layers from the runtime — see §9 for the per-distribution-form breakdown):**
+1. **Process isolation** — WebKit/WebView2/WKWebView multi-process. **Tauri mode:** Ferro controls the webview, layer is enforced. **Headless browser mode:** the user's browser provides it; Ferro relies on the user's browser configuration.
+2. **Platform webview sandbox** — `webkit_web_context_set_sandbox_enabled(true)` or equivalent. Same caveat as layer 1.
+3. **JavaScript disabled in the email iframe** — parent webview runs Svelte JS, but the email iframe does not. Always enforced.
+4. **iframe `sandbox=""`** — maximum restriction (empty attribute = all features blocked). Always enforced.
+5. **CSP** — `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'` delivered via response header or `<meta>` tag in the iframe document. Always enforced.
+6. **Navigation blocked** — iframe sandbox removes top-level and subframe navigation; Tauri additionally rejects navigation in the parent webview via `tauri.conf.json` allowlist. Always enforced.
+7. **HTML sanitization** — strip `<meta http-equiv>`, `<script>`, `<link>`, remote URLs in Rust before injection into the iframe. Always enforced.
 
-Tracking pixels blocked by default (remote images require explicit user opt-in per message).
+**The honest read:** in Tauri-bundled mode, all 7 layers are under Ferro's control. In browser-served mode, layers 1-2 are still present but provided by the user's browser, so they're outside Ferro's enforcement. Practically, modern browsers provide robust process isolation by default — browser-served mode is acceptable for technical users who run their own daemon, but Tauri-bundled mode is the strongest configuration and is what non-technical users will get via the installer.
 
-### Tier 5: The CLI & Pipes (`ferro-pipe`)
+### Tier 5: The CLI & Pipes (`ferro-pipe`) — First Agent Surface
+
+The CLI is not a secondary frontend. **It is the first transport agents use to reach Ferro**, because every shell-spawning agent (Claude Code, Aider, custom scripts, cron jobs) can use it with zero per-agent configuration. Install `ferro` in PATH, the agent can search, read, label, draft, and send.
 
 - `ferro query "from:boss unread" | jq '.[] | .subject'`
 - `ferro read MSG_ID | python3 parse_invoice.py`
+- `ferro events --since=1h --type=NewMail` (subscribe to event bus)
 - `echo "reply body" | ferro reply MSG_ID`
-- User selects email in GUI → `Ctrl+|` → inputs `python3 script.py` → app forks process, pipes raw MIME to stdin, reads stdout, updates UI.
+- `ferro draft compose --to alice@example.com --subject "..." --body-file body.md`
+- User selects email in the web UI → `Ctrl+|` → inputs `python3 script.py` → daemon forks process, pipes raw MIME to stdin, reads stdout, updates UI.
+
+The CLI talks to the daemon over the same HTTP API the web frontend uses (or directly to the engine library if no daemon is running, for single-shot scripts). MCP arrives in Phase 6 for streaming events and typed schemas; until then, CLI is enough for most agent use cases.
 
 ### Tier 6: Automation Rules (`ferro-auto`)
 
@@ -434,13 +474,18 @@ Rules execute in order. First matching rule wins (unless `continue = true`). Pip
 Internet → JMAP/IMAP → Account Actors → [Maildir + SQLite/silo + Tantivy queue]
                                                 ↓
                                            Event Bus (cursor-based, at-least-once)
-                                          ↙    ↓     ↘
-                                       GUI   Agents   CLI
+                                                ↓
+                                ┌───────────────┼────────────────┐
+                                ↓               ↓                ↓
+                         Web (Svelte)      MCP agents          CLI
+                         via HTTP/WS       via stdio/SSE       via daemon API
+                         (browser or
+                          Tauri shell)
 ```
 
-Inbound: Network → protocol adapter (JMAP JSON / IMAP via Zig framing) → account actor processes deltas → intent logged → .eml written to Maildir → MIME parsed (Rust) → metadata indexed in silo SQLite → message ID enqueued for Tantivy → event pushed to all subscribers.
+Inbound: Network → protocol adapter (JMAP JSON / IMAP via Zig framing) → account actor processes deltas → intent logged → .eml written to Maildir → MIME parsed (Rust) → metadata indexed in silo SQLite → message ID enqueued for Tantivy → event pushed to all subscribers via the event bus.
 
-Outbound: Any frontend sends command → daemon validates agent permissions + silo access → intent logged → silo SQLite updated → Maildir file moved → intent completed → action queued for sync engine → pushed to server.
+Outbound: Any frontend (web, CLI, MCP agent) sends command → daemon validates auth token (frontend) or agent permissions + silo access (agent) → intent logged → silo SQLite updated → Maildir file moved → intent completed → action queued for sync engine → pushed to server.
 
 ## 6. Configuration
 
@@ -498,9 +543,9 @@ session_ttl = "24h"
 
 ```
 crates/
-├── ferro-core        # Domain types, MailProvider trait, Silo, permissions, config
-├── ferro-jmap        # JMAP client (reqwest) — first implementation target
-├── ferro-imap        # Custom IMAP client (Tokio + rustls) — second priority
+├── ferro-core        # Domain types, MailProvider trait, Silo, permissions, config, InferenceProvider trait
+├── ferro-jmap        # JMAP client (reqwest), Phase 5 implementation
+├── ferro-imap        # Custom IMAP client (Tokio + rustls), Phase 1 implementation
 ├── ferro-parser      # Pure Rust MIME parser (winnow, zero-copy headers, native MimeTree)
 ├── ferro-store       # Maildir++ blob store + SQLite/WAL metadata + Tantivy search
 ├── ferro-sync        # Actor-per-account sync engine, conflict resolution
@@ -509,15 +554,18 @@ crates/
 ├── ferro-extract     # Structured content extraction (text/calendar → CalendarEvent, DSN → DeliveryStatus)
 ├── ferro-crypto      # OpenPGP + Autocrypt (rPGP), message signing/verification
 ├── ferro-mcp         # MCP server, tool definitions, session management
-├── ferro-agent       # Agent runtime, event bus, approval queue, built-in agents
-├── ferro-pipe        # CLI interface, unix pipes, scriptable email streams
+├── ferro-agent       # Agent runtime, event bus, approval queue, built-in agents, audit log
+├── ferro-pipe        # CLI binary, scriptable email streams, first agent surface
 ├── ferro-auto        # Automation rules engine, pipe execution, trigger system
-├── ferro-daemon      # Long-running service, orchestrates everything
-├── ferro-ui          # Slint native GPU-rendered UI + embedded wry webview, connects to daemon via IPC
+├── ferro-daemon      # Long-running service, HTTP/WS + MCP transports, orchestrates everything
+├── ferro-web         # SvelteKit frontend (static export), shadcn-svelte + Tailwind, built with Bun
+├── ferro-tauri       # Tauri 2.x native shell, wraps ferro-web build, daemon as sidecar
 ├── ferro-sdk         # High-level agent SDK (Rust + Python bindings), scaffold CLI
 
-zig/imap-framing/     # IMAP wire framing only (static C lib, built when IMAP ships)
+zig/imap-framing/     # IMAP wire framing optimization layer (static C lib, Phase 5)
 ```
+
+Note: `ferro-web` may be laid out as a Cargo crate containing a `frontend/` subdirectory with the SvelteKit project, or as a standalone `frontend/` directory at the workspace root with a thin Rust crate that bundles its build output via `include_dir!`. **This decision is part of Phase 0.3 (workspace skeleton) exit criteria** — it must be locked before Phase 1 starts, because changing the layout mid-implementation has high refactor cost.
 
 ## 8. Roadmap
 
@@ -530,7 +578,13 @@ Decisions made during architecture review that aren't obvious from the spec:
 - **Thread summaries are NOT a protocol primitive.** They're a well-known annotation key (`ferro:summary`) written by the built-in triage agent via `ferro_set_annotation`. If no InferenceProvider is configured, the annotation is absent. Frontends handle this gracefully. Users can replace the summarizer with their own agent.
 - **`ferro-extract` only handles standard MIME types with RFCs** (text/calendar, multipart/report). Heuristic extraction (receipts, OTPs, boarding passes) is agent territory — not baked into the engine.
 - **`ferro-engine` works headless.** Single-shot scripts and embedded use cases don't need the daemon. The daemon adds multi-client coordination, not core functionality.
-- **Binary target relaxed to <30MB.** 20MB was aspirational. Tantivy + Slint + wry + rustls realistically land at 20-25MB with LTO. 30MB cap is comfortable. Still 3-7x smaller than Thunderbird.
+- **Binary target: <30MB daemon.** Tantivy + rustls + the rest realistically land at 15-25MB with LTO. The Tauri shell adds ~10-20MB on top in native-app distribution. Both still well under Electron's 100-200MB baseline.
+- **Tauri replaces Slint+wry as the native frontend.** Slint + embedded wry was the original choice, justified by "no Electron, GPU-accelerated, native chrome." Tauri delivers the same native chrome with a meaningfully smaller implementation risk (Phase 0's biggest unknown was Slint+wry embedding across Wayland/X11/Windows), and crucially, **Tauri lets the same Svelte codebase ship in two distribution forms**: as a native app and as a daemon-served browser frontend. Slint+wry could not. The losses are at the chrome layer (less direct ownership of the rendering pipeline; less distinctive Rust-everywhere identity) and were judged acceptable since the chrome was never on the "own the critical path" axiom 4 list.
+- **Cap'n Proto IPC removed.** Original architecture had Cap'n Proto over Unix socket as the daemon ↔ Slint UI transport. With Slint+wry replaced by Tauri+web, the same HTTP/WS API serves the browser, the Tauri webview, and any future remote client. One transport, multiple consumers.
+- **HTTP/WS chosen over gRPC and JSON-RPC for the daemon transport.** gRPC is overkill for local IPC and pulls HTTP/2 baggage. JSON-RPC has no streaming story. HTTP for commands + WebSocket for events is what every modern web frontend already speaks, and is what a future remote-access deployment will use unchanged.
+- **The HTTP/WS transport gives up `SO_PEERCRED`.** The original Cap'n Proto over Unix socket allowed the daemon to verify caller UID via kernel-backed peer credentials — a property HTTP over loopback cannot provide. The mitigation is the layered combination of (a) loopback-only bind by default, (b) bearer-token auth on every request, (c) OS-level process isolation between users on the same machine, and (d) file-mode-`0600` token storage that only the daemon's user can read. For single-user self-hosted deployment this is acceptable; for multi-user deployment it would not be (which is one reason multi-user is not on the roadmap). The honest cost of switching transports is the loss of one defense layer — the kernel — replaced by application-level token verification.
+- **CLI is the first agent transport.** Earlier framing positioned MCP as the primary agent surface. The reality is that every shell-spawning agent (Claude Code, Aider, scripts) can use a CLI today with zero configuration, while MCP requires per-client setup. CLI ships in Phase 1 alongside the engine; MCP arrives in Phase 6 when streaming events and typed schemas matter.
+- **Single-user, no login screen.** A bearer token at file mode `0600` is the credential. Multi-user is not on the roadmap and not in the architecture — adding it later would mean per-user namespacing on top of silos, which is a different product.
 
 ## 9. Security Model
 
@@ -555,9 +609,24 @@ End-to-end, every layer:
 - Write-ahead intent log for crash consistency.
 
 **Daemon:**
-- Unix socket created with mode `0700`. Peer credentials verified via `SO_PEERCRED` on every connection.
-- Binds to Unix socket only by default. TCP support (if ever added) requires TLS + authentication + explicit opt-in.
-- Session tokens with configurable TTL. Revocation via `ferro_revoke_agent`.
+- HTTP/WS server bound to `127.0.0.1:7878` by default (loopback only). Remote bind requires explicit user opt-in via config.
+- **Auth (single-user, two-stage):**
+  - Stage 1 — bearer token at file mode `0600` in `~/.local/share/ferro/token`. Generated at first run. The token is the long-lived credential; only the daemon's user can read the file.
+  - Stage 2 — `POST /auth` with the bearer token in the request body returns a session via `Set-Cookie: ferro_auth=<random-session-id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`. Subsequent requests carry the cookie automatically (browsers send it; CLI persists it in `~/.config/ferro/session.cookie` mode `0600`).
+  - The session cookie is `HttpOnly` so frontend JavaScript cannot read it — immune to XSS exfiltration via a malicious dependency.
+  - CSRF mitigated by `SameSite=Strict` (browser refuses to send the cookie on cross-origin requests) plus an `Origin` header check on every state-changing endpoint (the daemon rejects requests where `Origin` doesn't match the configured bind).
+  - Token rotation via `ferro reset-token`: generate new token → write to file → invalidate old token after a 5-minute grace window → existing CLI sessions and browser cookies fail their next request → CLI re-reads file and re-authenticates → browser redirects to `/setup` to consume a new fragment token.
+- For remote-bind deployments, users are expected to terminate TLS at a reverse proxy (Caddy, nginx, Traefik). The daemon does not bake in TLS — that's a deployment concern. The cookie's `Secure` flag is set when the daemon sees `X-Forwarded-Proto: https`.
+- MCP transport: stdio for local agents (`fork(2)` + pipes, no network, no auth needed beyond the parent's process boundary), SSE for remote agents (cookie or `Authorization` header, same auth stack as HTTP).
+- Per-agent session tokens with configurable TTL for MCP. Revocation via `ferro_revoke_agent`.
+
+**Threat model for the cookie auth:**
+- *XSS via malicious frontend dep:* mitigated. The cookie is `HttpOnly`, so a compromised dep cannot exfiltrate it. The dep can still issue requests on the user's behalf as long as it stays within the user's browser tab — but cannot send the cookie elsewhere. This is a meaningful improvement over `localStorage` where the dep could read the token and POST it to an attacker.
+- *CSRF from a malicious site the user visits:* mitigated by `SameSite=Strict` (the cookie is not sent on cross-origin requests) plus the `Origin` header check (the daemon refuses requests claiming to come from elsewhere).
+- *Network sniffing on loopback:* not a concern — loopback traffic is not visible to other users on the machine, and remote-bind requires the user to terminate TLS.
+- *Stolen token file:* an attacker who can read `~/.local/share/ferro/token` is already root or the daemon's user — at which point all bets are off. File mode `0600` is the floor.
+- *Stolen session cookie:* an attacker with shell access who can read `~/.config/ferro/session.cookie` can impersonate the CLI until the next token rotation. Same threat as the token file. `ferro reset-token` revokes both.
+- *Lost/forgotten token:* the user can `ferro reset-token` (writes a new token, opens the browser to consume it) or delete the token file (next daemon restart generates a fresh one).
 
 **Agent:**
 - Silo-scoped: daemon never opens a silo database the agent doesn't have permission for.
@@ -567,14 +636,24 @@ End-to-end, every layer:
 - `ferro_list_folders` filtered by granted silos (prevents cross-silo structure inference).
 - Audit log per agent. All actions recorded, reversible via `ferro_undo`.
 
-**Rendering (7-layer sandbox):**
-1. Process isolation (WebKitGTK/WebView2 multi-process, free)
-2. WebKit process sandbox (`webkit_web_context_set_sandbox_enabled`)
-3. JavaScript disabled (`enable-javascript: false`)
-4. iframe `sandbox=""` (maximum restriction)
-5. CSP: `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'`
-6. Navigation blocked (wry `navigation_handler` rejects all)
-7. HTML sanitization: strip `<meta http-equiv>`, `<script>`, `<link>`, remote URLs
+**Rendering sandbox — 5 layers Ferro always enforces, plus 2 layers from the runtime:**
+
+The Svelte frontend renders untrusted HTML email inside a sandboxed iframe. The full defense-in-depth stack has seven elements, but **only five are under Ferro's direct control in all distribution forms**. The other two come from the runtime hosting the webview — they exist in both Tauri-bundled and browser-served modes, but in browser-served mode they depend on the user's browser configuration, not Ferro's.
+
+**Layers Ferro always enforces (regardless of distribution form):**
+1. **JavaScript disabled in the email iframe** — the iframe's `sandbox=""` attribute blocks all scripts. The parent webview runs Ferro-controlled Svelte JS, never untrusted email content.
+2. **iframe `sandbox=""`** — empty attribute = all features blocked: scripts, forms, top-navigation, popups, modals, pointer-lock, presentation, downloads.
+3. **CSP** — `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'` delivered via response header or `<meta>` in the iframe document.
+4. **Navigation blocked** — iframe sandbox removes top-level and subframe navigation. In Tauri-bundled mode, the parent webview's navigation is additionally constrained via `tauri.conf.json` allowlist.
+5. **HTML sanitization in Rust** — strip `<meta http-equiv>`, `<script>`, `<link>`, remote URLs before injection into the iframe. Done by `ferro-parser` / `ferro-store` before HTML leaves the daemon.
+
+**Layers provided by the runtime (Ferro-controlled in Tauri mode, user-browser-controlled in browser-served mode):**
+6. **Platform webview sandbox** — `webkit_web_context_set_sandbox_enabled` (WebKitGTK), WKWebView's built-in sandbox (macOS), WebView2 sandbox (Windows). In **Tauri-bundled mode**, Ferro configures and enforces this. In **browser-served mode**, the user's browser provides it but Ferro cannot guarantee its configuration.
+7. **Process isolation** — WebKit/WKWebView/WebView2 each render web content in a separate sandboxed process. In **Tauri-bundled mode**, this isolation is the platform webview Ferro controls. In **browser-served mode**, this isolation is provided by whatever browser the user runs (Firefox, Chrome, etc.) — Ferro relies on the user's browser security.
+
+**Practical summary:** Tauri-bundled mode enforces all 7 layers under Ferro's control. Browser-served mode enforces 5 layers under Ferro's control and 2 layers via the user's browser. Modern browsers provide robust process isolation by default, so browser-served mode is acceptable for technical users — but the Tauri-bundled native app is the strongest configuration and is what the installer ships to non-technical users.
+
+Tracking pixels blocked by default (remote images require explicit per-message user opt-in).
 
 **Crypto:**
 - Private keys stored in GPG agent or OS keyring. Never on disk unencrypted. Never exposed via MCP tools.
@@ -584,9 +663,12 @@ End-to-end, every layer:
 
 ## 10. Key Constraints
 
-- <30MB binary, <50MB RAM idle
+- <30MB daemon binary, <50MB RAM idle
+- Tauri shell adds ~10-20MB on top in native-app distribution
 - Sub-10ms full-text queries across 100k+ messages
 - Zero cross-contamination between silos — enforced by physical database separation
-- Cross-platform Linux/Windows
+- Cross-platform Linux + macOS + Windows from day one (CI builds all three)
 - All config is plain text, version-controllable
 - Credentials never in plaintext files
+- Single-binary distribution: frontend assets bundled into the daemon via `include_dir!`
+- Single-user: bearer token at file mode `0600`, no login screen, multi-user not in scope

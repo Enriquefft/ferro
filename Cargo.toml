@@ -16,7 +16,8 @@ members = [
     "crates/ferro-pipe",
     "crates/ferro-auto",
     "crates/ferro-daemon",
-    "crates/ferro-ui",
+    "crates/ferro-web",
+    "crates/ferro-tauri",
     "crates/ferro-sdk",
 ]
 
@@ -42,6 +43,8 @@ ferro-agent = { path = "crates/ferro-agent" }
 ferro-pipe = { path = "crates/ferro-pipe" }
 ferro-auto = { path = "crates/ferro-auto" }
 ferro-daemon = { path = "crates/ferro-daemon" }
+ferro-web = { path = "crates/ferro-web" }
+ferro-tauri = { path = "crates/ferro-tauri" }
 ferro-sdk = { path = "crates/ferro-sdk" }
 
 tokio = { version = "1", features = ["full"] }

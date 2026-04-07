@@ -1,0 +1,20 @@
+[package]
+name = "ferro-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tauri 2.x native shell for Ferro. Wraps ferro-web in a platform webview, runs ferro-daemon as a sidecar."
+
+[[bin]]
+name = "ferro-app"
+path = "src/main.rs"
+
+[dependencies]
+# Stub. Implementation lands in Phase 4 (Tauri native shell).
+# Will depend on:
+#   tauri = "2"
+#   tauri-plugin-shell = "2"            # for spawning ferro-daemon as sidecar
+#   tauri-plugin-single-instance = "2"  # focus existing window on relaunch
+#   tauri-plugin-notification = "2"     # native notifications
+#   tauri-plugin-updater = "2"          # auto-update
+#   ferro-web.workspace = true          # static frontend assets
